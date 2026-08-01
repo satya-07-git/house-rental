@@ -1,19 +1,28 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="light">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>RentEase – Rental Home Manager</title>
   <meta name="description" content="Manage your 18 bachelor rooms effortlessly. Track tenant info, bill payments, and occupancy status all in one place." />
 
-  <!-- ── Content Security Policy (Firebase + JSONBlob enabled) ── -->
+  <!-- ── PWA / Mobile App ── -->
+  <link rel="manifest" href="manifest.json" />
+  <meta name="theme-color" content="#5a6acf" id="themeColor" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="RentEase" />
+  <link rel="apple-touch-icon" href="icon-192.png" />
+
+  <!-- ── Content Security Policy (Firebase + JSONBlob + QR enabled) ── -->
   <meta http-equiv="Content-Security-Policy"
     content="
       default-src 'self';
       script-src  'self' 'unsafe-inline' https://www.gstatic.com;
       style-src   'self' 'unsafe-inline' https://fonts.googleapis.com;
       font-src    https://fonts.gstatic.com;
-      img-src     'self' data:;
+      img-src     'self' data: https://api.qrserver.com;
       connect-src 'self'
                   https://jsonblob.com
                   https://json.extendsclass.com
@@ -25,7 +34,7 @@
       form-action 'none';
     " />
 
-  <!-- ── No-cache (prevents stale data leaks) ── -->
+  <!-- ── No-cache ── -->
   <meta http-equiv="Cache-Control" content="no-store, no-cache, must-revalidate" />
   <meta http-equiv="Pragma" content="no-cache" />
 
@@ -39,6 +48,21 @@
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
+
+  <!-- ── INSTALL BANNER (shown when PWA install is available) ── -->
+  <div class="install-banner hidden" id="installBanner">
+    <div class="install-banner-content">
+      <span class="install-icon">📱</span>
+      <div>
+        <div class="install-title">Install RentEase</div>
+        <div class="install-sub">Add to home screen for offline access</div>
+      </div>
+    </div>
+    <div class="install-actions">
+      <button class="install-yes-btn" id="installYesBtn">Install</button>
+      <button class="install-no-btn" id="installNoBtn">✕</button>
+    </div>
+  </div>
 
   <!-- ═══════════════════════════════════════
        MAIN APP
@@ -72,14 +96,18 @@
             <span class="stat-dot unpaid"></span>
             <span id="unpaidCount">0</span> Unpaid
           </div>
+
           <!-- Live sync status + share -->
           <div class="sync-pill" id="syncPill" title="Cloud sync status">
             <span class="sync-dot" id="syncDot"></span>
             <span id="syncText">Connecting…</span>
           </div>
           <button class="share-btn" id="shareBtn" title="Copy shareable sync link">
-            🔗 Share Link
+            🔗 Share
           </button>
+
+          <!-- Dark mode toggle -->
+          <button class="icon-btn" id="themeToggleBtn" title="Toggle dark mode" aria-label="Toggle dark mode">🌙</button>
         </div>
       </div>
     </header>
@@ -102,6 +130,11 @@
           <button class="filter-btn" data-filter="occupied">Occupied</button>
           <button class="filter-btn" data-filter="vacant">Vacant</button>
           <button class="filter-btn" data-filter="unpaid">Bill Due</button>
+        </div>
+        <!-- Bulk actions -->
+        <div class="bulk-actions">
+          <button class="bulk-btn paid" id="markAllPaidBtn" title="Mark all occupied rooms as paid">✅ Mark All Paid</button>
+          <button class="bulk-btn reset" id="resetAllBillsBtn" title="Reset all bills to unpaid (new month)">🔄 Reset Bills</button>
         </div>
       </div>
     </div>
@@ -203,8 +236,31 @@
     </div>
   </div>
 
+  <!-- ── QR CODE MODAL ── -->
+  <div class="qr-overlay" id="qrOverlay">
+    <div class="qr-box">
+      <button class="modal-close" id="qrClose">✕</button>
+      <div class="qr-header">
+        <div class="qr-icon">📱</div>
+        <div>
+          <div class="qr-title" id="qrRoomLabel">Room 1</div>
+          <div class="qr-sub">Scan to open this room on any device</div>
+        </div>
+      </div>
+      <div class="qr-image-wrap">
+        <img id="qrCodeImg" class="qr-img" src="" alt="QR Code" loading="lazy" />
+        <div class="qr-loader" id="qrLoader">Generating QR…</div>
+      </div>
+      <p class="qr-note">💡 Anyone who scans this will see the full dashboard, scrolled to this room.</p>
+      <button class="btn-primary" id="qrCopyBtn" style="width:100%;margin-top:.5rem">📋 Copy Room Link</button>
+    </div>
+  </div>
+
   <!-- ── TOAST ── -->
   <div class="toast" id="toast"></div>
+
+  <!-- ── GUIDE OVERLAY (spotlight dim layer) ── -->
+  <div class="guide-overlay" id="guideOverlay"></div>
 
   <!-- ── CONFIRM DIALOG ── -->
   <div class="confirm-overlay" id="confirmOverlay">

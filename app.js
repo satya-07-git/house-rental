@@ -29,6 +29,10 @@ let _fbReady    = false;  // Firebase connected
 let _blobReady  = false;  // JSONBlob connected
 let _ignoreNext = false;  // suppress echo of our own Firebase write
 
+// ── Theme & PWA ──
+const THEME_KEY = 'rentease_theme';
+let _deferredInstallPrompt = null;
+
 // ── DOM refs ──
 const $grid       = document.getElementById('roomsGrid');
 const $overlay    = document.getElementById('modalOverlay');
@@ -47,6 +51,10 @@ const $confirmMsg = document.getElementById('confirmMsg');
 async function init() {
   SEC.printConsoleWarning();
 
+  // PWA: register service worker + apply saved theme before anything renders
+  registerServiceWorker();
+  initTheme();
+
   // Step 1: Try Firebase (optional, requires firebase-config.js setup)
   const fbOk = initFirebase();
 
@@ -59,6 +67,7 @@ async function init() {
   }
 
   bindEvents();
+  initInstallBanner();
 
   // Pause polling when tab is hidden; resume when visible
   document.addEventListener('visibilitychange', () => {
@@ -210,6 +219,122 @@ function _freshRooms() {
   return Array.from({ length: TOTAL_ROOMS }, () => ({ occupied: false, tenant: emptyTenant() }));
 }
 
+// ──────────────── PWA & SERVICE WORKER ────────────────
+
+function registerServiceWorker() {
+  if (!('serviceWorker' in navigator)) return;
+  navigator.serviceWorker.register('./sw.js')
+    .then(reg => {
+      reg.addEventListener('updatefound', () => {
+        const nw = reg.installing;
+        nw.addEventListener('statechange', () => {
+          if (nw.state === 'installed' && navigator.serviceWorker.controller) {
+            showToast('🔄 App updated! Refresh to get the latest version.', 'info');
+          }
+        });
+      });
+    })
+    .catch(err => console.warn('[SW] Registration failed:', err));
+}
+
+function initInstallBanner() {
+  window.addEventListener('beforeinstallprompt', e => {
+    e.preventDefault();
+    _deferredInstallPrompt = e;
+    const banner = document.getElementById('installBanner');
+    if (banner) banner.classList.remove('hidden');
+  });
+  window.addEventListener('appinstalled', () => {
+    const banner = document.getElementById('installBanner');
+    if (banner) banner.classList.add('hidden');
+    _deferredInstallPrompt = null;
+    showToast('✅ RentEase installed! Open from your home screen anytime.', 'success');
+  });
+}
+
+// ──────────────── DARK MODE ────────────────
+
+function initTheme() {
+  const saved = localStorage.getItem(THEME_KEY) || 'light';
+  applyTheme(saved, false);
+}
+
+function applyTheme(theme, animate = true) {
+  if (animate) document.documentElement.classList.add('theme-transitioning');
+  document.documentElement.setAttribute('data-theme', theme);
+  const btn = document.getElementById('themeToggleBtn');
+  if (btn) btn.textContent = theme === 'dark' ? '☀️' : '🌙';
+  const metaTheme = document.getElementById('themeColor');
+  if (metaTheme) metaTheme.content = theme === 'dark' ? '#0f1117' : '#5a6acf';
+  localStorage.setItem(THEME_KEY, theme);
+  if (animate) setTimeout(() => document.documentElement.classList.remove('theme-transitioning'), 400);
+}
+
+function toggleTheme() {
+  const current = document.documentElement.getAttribute('data-theme') || 'light';
+  applyTheme(current === 'dark' ? 'light' : 'dark');
+}
+
+// ──────────────── QR CODE ────────────────
+
+function openQRModal(roomIdx) {
+  const room    = rooms[roomIdx];
+  if (!room) return;
+  const label   = document.getElementById('qrRoomLabel');
+  const img     = document.getElementById('qrCodeImg');
+  const loader  = document.getElementById('qrLoader');
+  const overlay = document.getElementById('qrOverlay');
+  const copyBtn = document.getElementById('qrCopyBtn');
+
+  const shareBase = CLOUDSYNC.getShareUrl() || `${location.origin}${location.pathname}`;
+  const roomUrl   = `${shareBase}${shareBase.includes('?') ? '&' : '?'}room=${roomIdx + 1}`;
+
+  label.textContent = `Room ${roomIdx + 1}${
+    room.occupied && room.tenant.name ? ' – ' + room.tenant.name : ''
+  }`;
+
+  img.style.display  = 'none';
+  loader.style.display = 'flex';
+  loader.textContent = 'Generating QR…';
+
+  img.onload  = () => { loader.style.display = 'none'; img.style.display = 'block'; };
+  img.onerror = () => { loader.textContent = '❌ Could not generate QR. Check internet connection.'; };
+
+  const dark = document.documentElement.getAttribute('data-theme') === 'dark';
+  img.src = `https://api.qrserver.com/v1/create-qr-code/?size=240x240&data=${encodeURIComponent(roomUrl)}&bgcolor=${dark ? '1e2130' : 'ffffff'}&color=${dark ? 'e4e8f5' : '1a2033'}&margin=12&format=png`;
+
+  copyBtn.dataset.url = roomUrl;
+  overlay.classList.add('open');
+}
+
+function closeQRModal() {
+  document.getElementById('qrOverlay').classList.remove('open');
+}
+
+// ──────────────── BULK ACTIONS ────────────────
+
+function markAllPaid() {
+  const occ = rooms.filter(r => r.occupied);
+  if (!occ.length) { showToast('No occupied rooms to update.', 'error'); return; }
+  openConfirm(`Mark ALL ${occ.length} occupied rooms as PAID for this month?`, () => {
+    rooms.forEach(r => { if (r.occupied) r.tenant.billStatus = 'paid'; });
+    save(); renderAll();
+    showToast(`✅ ${occ.length} rooms marked as paid!`, 'success');
+    SEC.logAction('BULK_PAID', `${occ.length} rooms marked paid`);
+  });
+}
+
+function resetAllBills() {
+  const occ = rooms.filter(r => r.occupied);
+  if (!occ.length) { showToast('No occupied rooms to reset.', 'error'); return; }
+  openConfirm(`Reset ALL ${occ.length} bills to UNPAID? (Use this at the start of a new month)`, () => {
+    rooms.forEach(r => { if (r.occupied) r.tenant.billStatus = 'unpaid'; });
+    save(); renderAll();
+    showToast(`🔄 All ${occ.length} bills reset to unpaid.`, 'info');
+    SEC.logAction('BULK_RESET', `${occ.length} rooms reset to unpaid`);
+  });
+}
+
 // ──────────────── PERSIST ────────────────
 
 function save() {
@@ -277,12 +402,21 @@ function roomMatchesFilter(room, idx) {
   if (currentFilter === 'unpaid'   && !(room.occupied && room.tenant.billStatus === 'unpaid')) return false;
 
   if (searchQuery) {
-    const q = searchQuery.toLowerCase();
-    const name = room.tenant.name.toLowerCase();
-    const phone = room.tenant.phone.toLowerCase();
-    const occ   = room.tenant.occupation.toLowerCase();
-    const email = room.tenant.email.toLowerCase();
-    if (!name.includes(q) && !phone.includes(q) && !occ.includes(q) && !email.includes(q)) return false;
+    const q      = searchQuery.toLowerCase();
+    const name   = room.tenant.name.toLowerCase();
+    const phone  = room.tenant.phone.toLowerCase();
+    const occ    = room.tenant.occupation.toLowerCase();
+    const email  = room.tenant.email.toLowerCase();
+    const roomNo = String(idx + 1);                      // e.g. "5"
+    const roomLabel = `room ${roomNo}`;                  // e.g. "room 5"
+    if (
+      !name.includes(q)  &&
+      !phone.includes(q) &&
+      !occ.includes(q)   &&
+      !email.includes(q) &&
+      !roomNo.includes(q) &&
+      !roomLabel.includes(q)
+    ) return false;
   }
 
   return true;
@@ -322,18 +456,73 @@ function jumpToRoom(num) {
 }
 
 function renderGrid() {
+  const guideRoom = _getRoomNumberFromQuery(searchQuery);
+
+  if (guideRoom !== null) {
+    // ── GUIDE MODE: show all rooms, spotlight the target ──
+    _renderGuideMode(guideRoom);
+  } else {
+    // ── NORMAL MODE: filter rooms ──
+    _clearGuideMode();
+    $grid.innerHTML = '';
+    rooms.forEach((room, i) => {
+      if (!roomMatchesFilter(room, i)) return;
+      $grid.appendChild(buildCard(room, i));
+    });
+
+    if ($grid.children.length === 0) {
+      const empty = document.createElement('div');
+      empty.style.cssText = 'grid-column:1/-1;text-align:center;padding:4rem;color:var(--text-3);font-size:0.9rem;';
+      empty.innerHTML = '🔍 No rooms match your search or filter.';
+      $grid.appendChild(empty);
+    }
+  }
+}
+
+/* ── Detect if query targets a specific room number ── */
+function _getRoomNumberFromQuery(q) {
+  if (!q || !q.trim()) return null;
+  const clean = q.trim().toLowerCase().replace(/\s+/g, '');
+  const match  = clean.match(/^(?:room)?0?(\d{1,2})$/);
+  if (!match) return null;
+  const num = parseInt(match[1], 10);
+  return (num >= 1 && num <= TOTAL_ROOMS) ? num : null;
+}
+
+/* ── Render all 18 rooms; spotlight the target ── */
+function _renderGuideMode(targetNum) {
+  const overlay = document.getElementById('guideOverlay');
+  if (overlay) overlay.classList.add('active');
+  $grid.classList.add('guide-mode');
   $grid.innerHTML = '';
+
   rooms.forEach((room, i) => {
-    if (!roomMatchesFilter(room, i)) return;
-    $grid.appendChild(buildCard(room, i));
+    const card = buildCard(room, i);
+    if (i + 1 === targetNum) {
+      card.classList.add('spotlight');
+      // Inject the floating guide label inside the card
+      const label = document.createElement('div');
+      label.className = 'guide-label';
+      label.innerHTML = `<span class="guide-arrow">▼</span> Room ${targetNum} <span class="guide-arrow">▼</span>`;
+      card.prepend(label);
+    } else {
+      card.classList.add('dimmed');
+    }
+    $grid.appendChild(card);
   });
 
-  if ($grid.children.length === 0) {
-    const empty = document.createElement('div');
-    empty.style.cssText = 'grid-column:1/-1;text-align:center;padding:4rem;color:var(--text-3);font-size:0.9rem;';
-    empty.innerHTML = '🔍 No rooms match your search or filter.';
-    $grid.appendChild(empty);
-  }
+  // Smooth scroll to spotlight room after paint
+  requestAnimationFrame(() => {
+    const spot = $grid.querySelector('.room-card.spotlight');
+    if (spot) spot.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  });
+}
+
+/* ── Remove guide mode when search cleared ── */
+function _clearGuideMode() {
+  const overlay = document.getElementById('guideOverlay');
+  if (overlay) overlay.classList.remove('active');
+  $grid.classList.remove('guide-mode');
 }
 
 function buildCard(room, i) {
@@ -345,7 +534,9 @@ function buildCard(room, i) {
 
   card.innerHTML = `
     <div class="card-head">
-      <span class="room-num">Room ${i + 1}</span>
+      <span class="room-num${searchQuery ? ' search-match' : ''}">
+        Room ${i + 1}
+      </span>
       <span class="occ-badge ${room.occupied ? 'occupied' : 'vacant'}">
         ${room.occupied ? '🔑 Occupied' : '🚪 Vacant'}
       </span>
@@ -382,11 +573,15 @@ function buildCard(room, i) {
         ? `<button class="bill-pill ${t.billStatus}" data-action="toggleBill" data-room="${i}" title="Click to toggle payment status">
              ${t.billStatus === 'paid' ? '✅ Paid' : '❌ Unpaid'}
            </button>
-           <div style="display:flex;align-items:center;gap:.5rem;">
+           <div style="display:flex;align-items:center;gap:.4rem;">
              ${t.rent ? `<span class="rent-chip">₹${Number(t.rent).toLocaleString()}/mo</span>` : ''}
+             <button class="qr-icon-btn" data-action="showQR" data-room="${i}" title="QR code for this room">📱</button>
              <button class="edit-btn" data-action="edit" data-room="${i}">✏️ Edit</button>
            </div>`
-        : `<button class="edit-btn" data-action="edit" data-room="${i}" style="margin-left:auto">➕ Add Tenant</button>`
+        : `<div style="display:flex;align-items:center;justify-content:space-between;width:100%;">
+             <button class="qr-icon-btn" data-action="showQR" data-room="${i}" title="QR code">📱</button>
+             <button class="edit-btn" data-action="edit" data-room="${i}">➕ Add Tenant</button>
+           </div>`
       }
     </div>
   `;
@@ -616,6 +811,9 @@ function bindEvents() {
     if (action === 'toggleBill') {
       e.stopPropagation();
       toggleBill(roomIdx);
+    } else if (action === 'showQR') {
+      e.stopPropagation();
+      openQRModal(roomIdx);
     } else if (action === 'edit' || !action) {
       openModal(roomIdx);
     }
@@ -671,10 +869,59 @@ function bindEvents() {
     });
   });
 
-  // Keyboard: Escape closes modal
+  // Dark mode toggle
+  const $themeBtn = document.getElementById('themeToggleBtn');
+  if ($themeBtn) $themeBtn.addEventListener('click', toggleTheme);
+
+  // PWA install banner
+  const $installYes = document.getElementById('installYesBtn');
+  const $installNo  = document.getElementById('installNoBtn');
+  if ($installYes) {
+    $installYes.addEventListener('click', async () => {
+      if (!_deferredInstallPrompt) return;
+      _deferredInstallPrompt.prompt();
+      const { outcome } = await _deferredInstallPrompt.userChoice;
+      if (outcome === 'accepted') {
+        document.getElementById('installBanner').classList.add('hidden');
+      }
+      _deferredInstallPrompt = null;
+    });
+  }
+  if ($installNo) {
+    $installNo.addEventListener('click', () => {
+      document.getElementById('installBanner').classList.add('hidden');
+    });
+  }
+
+  // QR modal
+  const $qrClose = document.getElementById('qrClose');
+  if ($qrClose) $qrClose.addEventListener('click', closeQRModal);
+  const $qrOverlay = document.getElementById('qrOverlay');
+  if ($qrOverlay) $qrOverlay.addEventListener('click', e => { if (e.target === $qrOverlay) closeQRModal(); });
+  const $qrCopyBtn = document.getElementById('qrCopyBtn');
+  if ($qrCopyBtn) {
+    $qrCopyBtn.addEventListener('click', async () => {
+      const url = $qrCopyBtn.dataset.url || '';
+      try {
+        await navigator.clipboard.writeText(url);
+        showToast('📋 Room link copied to clipboard!', 'success');
+      } catch {
+        prompt('Copy this link:', url);
+      }
+    });
+  }
+
+  // Bulk actions
+  const $paidBtn  = document.getElementById('markAllPaidBtn');
+  const $resetBtn = document.getElementById('resetAllBillsBtn');
+  if ($paidBtn)  $paidBtn.addEventListener('click', markAllPaid);
+  if ($resetBtn) $resetBtn.addEventListener('click', resetAllBills);
+
+  // Keyboard: Escape closes modals
   document.addEventListener('keydown', e => {
     if (e.key === 'Escape') {
-      if ($confirmOverlay.classList.contains('open')) closeConfirm();
+      if (document.getElementById('qrOverlay').classList.contains('open')) closeQRModal();
+      else if ($confirmOverlay.classList.contains('open')) closeConfirm();
       else if ($overlay.classList.contains('open')) closeModal();
     }
   });
