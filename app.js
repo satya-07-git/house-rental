@@ -456,13 +456,11 @@ function jumpToRoom(num) {
 }
 
 function renderGrid() {
-  const guideRoom = _getRoomNumberFromQuery(searchQuery);
-
-  if (guideRoom !== null) {
-    // ── GUIDE MODE: show all rooms, spotlight the target ──
-    _renderGuideMode(guideRoom);
+  if (searchQuery && searchQuery.trim()) {
+    // ── SEARCH ACTIVE: show all rooms, light up matches ──
+    _renderSearchHighlight();
   } else {
-    // ── NORMAL MODE: filter rooms ──
+    // ── NO SEARCH: normal filter-based render ──
     _clearGuideMode();
     $grid.innerHTML = '';
     rooms.forEach((room, i) => {
@@ -473,52 +471,88 @@ function renderGrid() {
     if ($grid.children.length === 0) {
       const empty = document.createElement('div');
       empty.style.cssText = 'grid-column:1/-1;text-align:center;padding:4rem;color:var(--text-3);font-size:0.9rem;';
-      empty.innerHTML = '🔍 No rooms match your search or filter.';
+      empty.innerHTML = '🔍 No rooms match your filter.';
       $grid.appendChild(empty);
     }
   }
 }
 
-/* ── Detect if query targets a specific room number ── */
-function _getRoomNumberFromQuery(q) {
-  if (!q || !q.trim()) return null;
-  const clean = q.trim().toLowerCase().replace(/\s+/g, '');
-  const match  = clean.match(/^(?:room)?0?(\d{1,2})$/);
-  if (!match) return null;
-  const num = parseInt(match[1], 10);
-  return (num >= 1 && num <= TOTAL_ROOMS) ? num : null;
+/* ── Check if a room matches the current search query (all fields + room number) ── */
+function _roomMatchesSearch(room, idx) {
+  const q = searchQuery.trim().toLowerCase();
+  if (!q) return true;
+  const name  = room.tenant.name.toLowerCase();
+  const phone = room.tenant.phone.toLowerCase();
+  const occ   = room.tenant.occupation.toLowerCase();
+  const email = room.tenant.email.toLowerCase();
+  const notes = room.tenant.notes.toLowerCase();
+  const roomNo    = String(idx + 1);
+  const roomLabel = `room ${roomNo}`;
+  return (
+    name.includes(q)  || phone.includes(q) ||
+    occ.includes(q)   || email.includes(q) ||
+    notes.includes(q) ||
+    roomNo.includes(q) || roomLabel.includes(q)
+  );
 }
 
-/* ── Render all 18 rooms; spotlight the target ── */
-function _renderGuideMode(targetNum) {
+/* ── Show all 18 rooms; spotlight matching rooms with light indicator ── */
+function _renderSearchHighlight() {
+  // Activate dim overlay
   const overlay = document.getElementById('guideOverlay');
   if (overlay) overlay.classList.add('active');
   $grid.classList.add('guide-mode');
   $grid.innerHTML = '';
 
+  let firstMatch  = null;
+  let matchCount  = 0;
+
   rooms.forEach((room, i) => {
-    const card = buildCard(room, i);
-    if (i + 1 === targetNum) {
+    const card    = buildCard(room, i);
+    const isMatch = _roomMatchesSearch(room, i);
+
+    if (isMatch) {
+      matchCount++;
       card.classList.add('spotlight');
-      // Inject the floating guide label inside the card
-      const label = document.createElement('div');
-      label.className = 'guide-label';
-      label.innerHTML = `<span class="guide-arrow">▼</span> Room ${targetNum} <span class="guide-arrow">▼</span>`;
-      card.prepend(label);
+
+      // ── Inject the specific light indicator ──
+      const ind = document.createElement('div');
+      ind.className = 'room-indicator';
+      ind.innerHTML = `
+        <span class="ind-lamp"></span>
+        <span class="ind-text">Room ${i + 1} &nbsp;·&nbsp; Found</span>
+        <span class="ind-pulse-ring"></span>
+      `;
+      card.prepend(ind);
+
+      if (!firstMatch) firstMatch = card;
     } else {
       card.classList.add('dimmed');
     }
+
     $grid.appendChild(card);
   });
 
-  // Smooth scroll to spotlight room after paint
-  requestAnimationFrame(() => {
-    const spot = $grid.querySelector('.room-card.spotlight');
-    if (spot) spot.scrollIntoView({ behavior: 'smooth', block: 'center' });
-  });
+  // No matches at all → fall back to normal
+  if (matchCount === 0) {
+    _clearGuideMode();
+    $grid.innerHTML = '';
+    const empty = document.createElement('div');
+    empty.style.cssText = 'grid-column:1/-1;text-align:center;padding:4rem;color:var(--text-3);font-size:0.9rem;';
+    empty.innerHTML = '🔍 No rooms match your search.';
+    $grid.appendChild(empty);
+    return;
+  }
+
+  // Auto-scroll to first matched room
+  if (firstMatch) {
+    requestAnimationFrame(() =>
+      firstMatch.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    );
+  }
 }
 
-/* ── Remove guide mode when search cleared ── */
+/* ── Remove guide / search-highlight mode ── */
 function _clearGuideMode() {
   const overlay = document.getElementById('guideOverlay');
   if (overlay) overlay.classList.remove('active');
