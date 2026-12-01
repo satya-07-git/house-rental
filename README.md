@@ -1,48 +1,55 @@
-# 🏠 RentEase – Rental Home Manager
+# RentEase – Rental Home Manager
 
-A modern, responsive web application to manage tenants across **18 bachelor rooms** in a rental home.
+A responsive glassmorphism dashboard built with React, TypeScript, Tailwind CSS v4, and Vite to manage tenants, vacancies, and monthly rent across **18 rooms** (3 floors).
 
-## ✨ Features
+## Features
 
-- **18-Room Dashboard** — Visual grid showing occupancy status of all rooms at a glance
-- **Tenant Details** — Collect and store Name, Phone, Aadhar/ID, Occupation, Move-in Date, Rent, Emergency Contact, Email, and Notes
-- **Bill Payment Indicator** — One-click toggle between ✅ Paid / ❌ Unpaid, editable anytime by the owner
-- **Live Stats** — Header shows real-time counts of Occupied, Vacant, Paid, and Unpaid rooms
-- **Search & Filter** — Instantly search by name, room number, phone, or occupation. Filter by All / Occupied / Vacant / Bill Due
-- **Data Persistence** — All data saved to browser `localStorage` — no server or database needed
-- **Responsive** — Works on desktop, tablet, and mobile
+- **18-Room Dashboard** — Visual grid showing occupancy, tenant info, tenancy duration, and payment status across Floors 1–3
+- **Tenant Management Modal** — Add or update Name, Phone, Aadhar/ID, Occupation, Move-in Date, Monthly Rent (₹), Emergency Contact, Email, Payment Status, and Notes, or vacate a room with confirmation
+- **One-Click Rent Tracking** — Toggle **Paid / Unpaid** status directly from any room card or inside the modal, plus bulk actions for starting a new billing cycle or marking all due rooms paid
+- **Live Statistics & Filtering** — Real-time counts for Occupied, Vacant, Paid, and Unpaid rooms with collected/pending totals, floor filter, status pills, and search across room number, tenant name, phone, occupation, and email
+- **CSV Export & Persistence** — Export the room roster to `rentease-rooms.csv` and persist changes automatically in browser `localStorage`
+- **Accessible & Motion-Safe** — Keyboard focus trapping in modals, `aria-pressed` / `aria-current` states, and an **Ambient motion** toggle
 
-## 🚀 How to Use
+## Getting Started
 
-1. Clone or download this repository
-2. Open `index.html` in any modern web browser
-3. Click a room card to add or edit a tenant
-4. Click the **Paid / Unpaid** pill on any card to toggle the bill status instantly
-
-## 📁 Project Structure
-
+```bash
+npm install
+npm run dev
 ```
+
+To typecheck and create a production build:
+
+```bash
+npm run build
+```
+
+## Project Structure
+
+```text
 rental-manager/
-├── index.html   # App structure and layout
-├── style.css    # Dark glassmorphism theme & responsive styles
-├── app.js       # All logic — rooms, forms, filters, localStorage
-└── README.md    # This file
+├── index.html
+├── package.json
+├── tsconfig.json
+├── vite.config.ts
+├── public/
+│   └── favicon.png
+└── src/
+    ├── App.tsx
+    ├── index.css
+    ├── main.tsx
+    ├── types.ts
+    ├── data/
+    │   └── rooms.ts
+    ├── styles/
+    │   └── tokens.ts
+    └── components/
+        ├── AmbientBackdrop.tsx
+        ├── Header.tsx
+        ├── Icon.tsx
+        ├── RoomCard.tsx
+        ├── RoomsToolbar.tsx
+        ├── Sidebar.tsx
+        ├── StatsGrid.tsx
+        └── TenantModal.tsx
 ```
-
-## 🛠 Tech Stack
-
-- Pure **HTML5**, **CSS3**, and **Vanilla JavaScript**
-- No frameworks, no build tools — just open and use
-- Google Fonts (Inter)
-- Data stored in browser `localStorage`
-
-## 📸 Design
-
-- Dark glassmorphism theme with purple–blue gradients
-- Smooth animations and hover effects
-- Premium Inter typography
-- Color-coded occupancy and bill status indicators
-
----
-
-> Built with ❤️ using RentEase — Simple rental management for small landlords.

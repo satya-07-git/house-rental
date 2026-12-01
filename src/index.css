@@ -1,0 +1,55 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+@import 'tailwindcss';
+
+@theme {
+  --font-sans: 'Inter', sans-serif;
+  --breakpoint-md: 800px;
+}
+
+@layer base {
+  button:not(:disabled),
+  select:not(:disabled) {
+    cursor: pointer;
+  }
+}
+
+@keyframes aurora-drift {
+  0% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(7%, 6%, 0) scale(1.08);
+  }
+  100% {
+    transform: translate3d(-5%, 12%, 0) scale(0.96);
+  }
+}
+
+@keyframes ribbon-float {
+  from {
+    transform: translate3d(0, 0, 0) rotate(-22deg);
+  }
+  to {
+    transform: translate3d(3%, 70px, 0) rotate(-14deg);
+  }
+}
+
+@keyframes card-arrive {
+  from {
+    translate: 0 18px;
+    scale: 0.97;
+  }
+  to {
+    translate: 0 0;
+    scale: 1;
+  }
+}
+
+@keyframes sheet-arrive {
+  from {
+    transform: translateY(24px) scale(0.96);
+  }
+  to {
+    transform: translateY(0) scale(1);
+  }
+}

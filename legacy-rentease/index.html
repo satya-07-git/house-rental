@@ -1,0 +1,307 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RentEase – Rental Home Manager</title>
+  <meta name="description" content="Manage your 18 bachelor rooms effortlessly. Track tenant info, bill payments, and occupancy status all in one place." />
+
+  <!-- ── PWA / Mobile App ── -->
+  <link rel="manifest" href="manifest.json" />
+  <meta name="theme-color" content="#5a6acf" id="themeColor" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="RentEase" />
+  <link rel="apple-touch-icon" href="icon-192.png" />
+
+  <!-- ── Content Security Policy (Firebase + JSONBlob + QR enabled) ── -->
+  <meta http-equiv="Content-Security-Policy"
+    content="
+      default-src 'self';
+      script-src  'self' 'unsafe-inline' https://www.gstatic.com;
+      style-src   'self' 'unsafe-inline' https://fonts.googleapis.com;
+      font-src    https://fonts.gstatic.com;
+      img-src     'self' data: https://api.qrserver.com;
+      connect-src 'self'
+                  https://jsonblob.com
+                  https://json.extendsclass.com
+                  https://*.firebaseio.com
+                  wss://*.firebaseio.com
+                  https://*.googleapis.com;
+      object-src  'none';
+      base-uri    'self';
+      form-action 'none';
+    " />
+
+  <!-- ── No-cache ── -->
+  <meta http-equiv="Cache-Control" content="no-store, no-cache, must-revalidate" />
+  <meta http-equiv="Pragma" content="no-cache" />
+
+  <!-- ── Clickjacking protection ── -->
+  <meta http-equiv="X-Frame-Options" content="DENY" />
+  <meta http-equiv="X-Content-Type-Options" content="nosniff" />
+
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+
+  <!-- ── INSTALL BANNER (shown when PWA install is available) ── -->
+  <div class="install-banner hidden" id="installBanner">
+    <div class="install-banner-content">
+      <span class="install-icon">📱</span>
+      <div>
+        <div class="install-title">Install RentEase</div>
+        <div class="install-sub">Add to home screen for offline access</div>
+      </div>
+    </div>
+    <div class="install-actions">
+      <button class="install-yes-btn" id="installYesBtn">Install</button>
+      <button class="install-no-btn" id="installNoBtn">✕</button>
+    </div>
+  </div>
+
+  <!-- ═══════════════════════════════════════
+       MAIN APP
+  ═══════════════════════════════════════ -->
+  <div id="appRoot">
+
+    <!-- ── HEADER ── -->
+    <header class="header">
+      <div class="header-inner">
+        <div class="brand">
+          <div class="brand-icon">🏠</div>
+          <div>
+            <h1 class="brand-name">RentEase</h1>
+            <p class="brand-sub">Rental Home Manager</p>
+          </div>
+        </div>
+        <div class="header-stats">
+          <div class="stat-chip highlight-green" title="Total Rent Collected">
+            <span class="stat-dot paid"></span>
+            ₹<span id="totalCollected">0</span>
+          </div>
+          <div class="stat-chip highlight-red" title="Total Rent Pending">
+            <span class="stat-dot unpaid"></span>
+            ₹<span id="totalPending">0</span>
+          </div>
+          <div class="stat-chip">
+            <span class="stat-dot occupied"></span>
+            <span id="occupiedCount">0</span> Occupied
+          </div>
+          <div class="stat-chip">
+            <span class="stat-dot vacant"></span>
+            <span id="vacantCount">18</span> Vacant
+          </div>
+
+          <!-- Live sync status + share -->
+          <div class="sync-pill" id="syncPill" title="Cloud sync status">
+            <span class="sync-dot" id="syncDot"></span>
+            <span id="syncText">Connecting…</span>
+          </div>
+          <button class="share-btn" id="shareBtn" title="Copy shareable sync link">
+            🔗 Share
+          </button>
+
+          <!-- Dark mode toggle -->
+          <button class="icon-btn" id="themeToggleBtn" title="Toggle dark mode" aria-label="Toggle dark mode">🌙</button>
+        </div>
+      </div>
+    </header>
+
+    <!-- ── TOOLBAR ── -->
+    <div class="toolbar">
+      <div class="toolbar-inner">
+        <div class="search-section">
+          <div class="search-wrap">
+            <span class="search-icon">🔍</span>
+            <input class="search-input" id="searchInput" type="text" placeholder="Search by name, phone, occupation…" />
+          </div>
+          <div class="room-jump-wrap">
+            <span class="room-jump-icon">🚪</span>
+            <input class="room-jump-input" id="roomJumpInput" type="number" min="1" max="18" placeholder="Room #" title="Jump to room number (1–18)" />
+          </div>
+        </div>
+        <div class="filter-group">
+          <button class="filter-btn active" data-filter="all">All Rooms</button>
+          <button class="filter-btn" data-filter="occupied">Occupied</button>
+          <button class="filter-btn" data-filter="vacant">Vacant</button>
+          <button class="filter-btn" data-filter="unpaid">Pending Rent</button>
+        </div>
+        <!-- Bulk actions -->
+        <div class="bulk-actions">
+          <button class="bulk-btn" id="generateAllBillsBtn" title="Generate bills for the current month for all occupied rooms">📄 Generate All Bills</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ── MAIN GRID ── -->
+    <main class="main">
+      <div class="rooms-grid" id="roomsGrid"></div>
+    </main>
+
+  </div><!-- /appRoot -->
+
+
+  <!-- ── MODAL: ADD / EDIT TENANT ── -->
+  <div class="modal-overlay" id="modalOverlay">
+    <div class="modal" id="modal">
+      <button class="modal-close" id="modalClose">✕</button>
+      <div class="modal-header">
+        <div class="modal-room-badge" id="modalRoomBadge">Room 1</div>
+        <h2 class="modal-title" id="modalTitle">Add Tenant</h2>
+      </div>
+
+      <form class="modal-form" id="tenantForm" novalidate>
+        <div class="form-row">
+          <div class="form-group">
+            <label for="fName">Full Name <span class="req">*</span></label>
+            <input type="text" id="fName" placeholder="e.g. Rahul Sharma"
+                   maxlength="60" autocomplete="off" required />
+            <span class="field-error" id="errName"></span>
+          </div>
+          <div class="form-group">
+            <label for="fPhone">Phone Number <span class="req">*</span></label>
+            <input type="tel" id="fPhone" placeholder="9XXXXXXXXX"
+                   maxlength="15" autocomplete="off" required />
+            <span class="field-error" id="errPhone"></span>
+          </div>
+        </div>
+
+        <div class="form-row">
+          <div class="form-group">
+            <label for="fAadhar">Aadhar / ID Number</label>
+            <input type="text" id="fAadhar" placeholder="XXXXXXXXXXXX"
+                   maxlength="14" inputmode="numeric" autocomplete="off" />
+            <span class="field-error" id="errAadhar"></span>
+          </div>
+          <div class="form-group">
+            <label for="fOccupation">Occupation</label>
+            <input type="text" id="fOccupation" placeholder="e.g. Software Engineer"
+                   maxlength="80" autocomplete="off" />
+          </div>
+        </div>
+
+        <div class="form-row">
+          <div class="form-group">
+            <label for="fMoveIn">Move-In Date <span class="req">*</span></label>
+            <input type="date" id="fMoveIn" required />
+            <span class="field-error" id="errMoveIn"></span>
+          </div>
+          <div class="form-group">
+            <label for="fRent">Monthly Rent (₹) <span class="req">*</span></label>
+            <input type="number" id="fRent" placeholder="e.g. 5000"
+                   min="100" max="99999" required />
+            <span class="field-error" id="errRent"></span>
+          </div>
+        </div>
+
+        <div class="form-row">
+          <div class="form-group">
+            <label for="fAddService">Additional Services (₹)</label>
+            <input type="number" id="fAddService" placeholder="e.g. 200" min="0" max="9999" />
+          </div>
+          <div class="form-group">
+            <label for="fParking">Parking</label>
+            <select id="fParking" class="pin-input" style="padding: 0.5rem; letter-spacing: normal; width: 100%; border-radius: 10px; border: 1.5px solid #e4e7ed; background: #f8f9fb; font-size: 0.95rem; font-family: inherit;">
+              <option value="none">None</option>
+              <option value="bike">Bike (Free)</option>
+              <option value="car">Car (₹500)</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="form-row">
+          <div class="form-group">
+            <label for="fEmergency">Emergency Contact</label>
+            <input type="tel" id="fEmergency" placeholder="Guardian / Relative phone"
+                   maxlength="15" autocomplete="off" />
+          </div>
+          <div class="form-group">
+            <label for="fEmail">Email Address</label>
+            <input type="email" id="fEmail" placeholder="tenant@email.com"
+                   maxlength="120" autocomplete="off" />
+            <span class="field-error" id="errEmail"></span>
+          </div>
+        </div>
+
+        <div class="form-group full">
+          <label for="fNotes">Notes</label>
+          <textarea id="fNotes" rows="2" maxlength="500"
+                    placeholder="Any additional notes…"></textarea>
+        </div>
+
+        <!-- ── RENT & BILLING HISTORY ── -->
+        <div class="billing-section" id="billingSection" style="display:none;">
+          <div class="billing-header">
+            <span class="bill-label">Rent & Billing History</span>
+            <button type="button" class="btn-sm" id="generateBillBtn">+ Add Bill</button>
+          </div>
+          <div class="billing-list" id="billingList">
+            <!-- Bills injected here -->
+          </div>
+        </div>
+
+        <div class="form-actions">
+          <button type="button" class="btn-secondary" id="clearTenantBtn">Clear Room</button>
+          <button type="submit" class="btn-primary" id="saveBtn">Save Tenant</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ── QR CODE MODAL ── -->
+  <div class="qr-overlay" id="qrOverlay">
+    <div class="qr-box">
+      <button class="modal-close" id="qrClose">✕</button>
+      <div class="qr-header">
+        <div class="qr-icon">📱</div>
+        <div>
+          <div class="qr-title" id="qrRoomLabel">Room 1</div>
+          <div class="qr-sub">Scan to open this room on any device</div>
+        </div>
+      </div>
+      <div class="qr-image-wrap">
+        <img id="qrCodeImg" class="qr-img" src="" alt="QR Code" loading="lazy" />
+        <div class="qr-loader" id="qrLoader">Generating QR…</div>
+      </div>
+      <p class="qr-note">💡 Anyone who scans this will see the full dashboard, scrolled to this room.</p>
+      <button class="btn-primary" id="qrCopyBtn" style="width:100%;margin-top:.5rem">📋 Copy Room Link</button>
+    </div>
+  </div>
+
+  <!-- ── TOAST ── -->
+  <div class="toast" id="toast"></div>
+
+  <!-- ── GUIDE OVERLAY (spotlight dim layer) ── -->
+  <div class="guide-overlay" id="guideOverlay"></div>
+
+  <!-- ── CONFIRM DIALOG ── -->
+  <div class="confirm-overlay" id="confirmOverlay">
+    <div class="confirm-box">
+      <div class="confirm-icon">⚠️</div>
+      <p class="confirm-msg" id="confirmMsg">Are you sure?</p>
+      <div class="confirm-actions">
+        <button class="btn-secondary" id="confirmNo">Cancel</button>
+        <button class="btn-danger" id="confirmYes">Remove</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Load security module FIRST -->
+  <script src="security.js"></script>
+
+  <!-- Cloud sync module (JSONBlob.com — free, no API key) -->
+  <script src="sync.js"></script>
+
+  <!-- Firebase SDK (v10 compat) — optional, used if firebase-config.js is set up -->
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
+  <script src="firebase-config.js"></script>
+
+  <script src="app.js"></script>
+</body>
+</html>

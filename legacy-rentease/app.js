@@ -9,12 +9,12 @@ const TOTAL_ROOMS = 18;
 const STORAGE_KEY = 'rentease_data';   // local offline cache key
 const FB_PATH     = 'rentease/rooms';  // Firebase path (if used)
 
-// ── Default tenant structure ──
 const emptyTenant = () => ({
   name: '', phone: '', aadhar: '',
   occupation: '', moveIn: '', rent: '',
   emergency: '', email: '', notes: '',
-  billStatus: 'unpaid'
+  addService: '', parking: 'none',
+  rentHistory: []
 });
 
 // ── App state ──
@@ -76,6 +76,30 @@ async function init() {
   });
 }
 
+// ──────────────── MIGRATION LOGIC ────────────────
+
+function _migrateRooms(roomList) {
+  roomList.forEach((r, i) => {
+    if (r.occupied && r.tenant) {
+      if (!r.tenant.rentHistory) {
+        r.tenant.rentHistory = [];
+        // Convert legacy billStatus to a current month bill
+        if (r.tenant.rent && r.tenant.billStatus) {
+           const yyyyMm = new Date().toISOString().substring(0, 7);
+           r.tenant.rentHistory.push({
+             id: Date.now().toString() + '_' + i,
+             month: yyyyMm,
+             amount: Number(r.tenant.rent),
+             status: r.tenant.billStatus === 'paid' ? 'paid' : 'pending'
+           });
+        }
+      }
+      delete r.tenant.billStatus;
+    }
+  });
+  return roomList;
+}
+
 // ──────────────── JSONBLOB CLOUD SYNC ────────────────
 
 async function initCloudSync(firebaseAlreadyReady) {
@@ -134,7 +158,7 @@ function _onRemoteChange(remoteRooms) {
 }
 
 function _applyRemoteRooms(remoteRooms) {
-  rooms = remoteRooms;
+  rooms = _migrateRooms(remoteRooms);
   while (rooms.length < TOTAL_ROOMS) rooms.push({ occupied: false, tenant: emptyTenant() });
   rooms = rooms.slice(0, TOTAL_ROOMS);
   localStorage.setItem(STORAGE_KEY, JSON.stringify(rooms));
@@ -188,6 +212,7 @@ function _seedFirebase(ref) {
   const saved = localStorage.getItem(STORAGE_KEY);
   let data = _freshRooms();
   if (saved) { try { const p = JSON.parse(saved); if (SEC.validateRoomData(p)) data = p; } catch {} }
+  data = _migrateRooms(data);
   _ignoreNext = true;
   ref.set(data);
 }
@@ -207,6 +232,7 @@ async function initFromLocalStorage() {
     const intact = await SEC.checkIntegrity(saved);
     if (!intact) showToast('⚠ Data integrity mismatch!', 'error');
     rooms = SEC.validateRoomData(parsed) ? parsed : _freshRooms();
+    rooms = _migrateRooms(rooms);
     while (rooms.length < TOTAL_ROOMS) rooms.push({ occupied: false, tenant: emptyTenant() });
     rooms = rooms.slice(0, TOTAL_ROOMS);
   } else {
@@ -313,27 +339,7 @@ function closeQRModal() {
 
 // ──────────────── BULK ACTIONS ────────────────
 
-function markAllPaid() {
-  const occ = rooms.filter(r => r.occupied);
-  if (!occ.length) { showToast('No occupied rooms to update.', 'error'); return; }
-  openConfirm(`Mark ALL ${occ.length} occupied rooms as PAID for this month?`, () => {
-    rooms.forEach(r => { if (r.occupied) r.tenant.billStatus = 'paid'; });
-    save(); renderAll();
-    showToast(`✅ ${occ.length} rooms marked as paid!`, 'success');
-    SEC.logAction('BULK_PAID', `${occ.length} rooms marked paid`);
-  });
-}
 
-function resetAllBills() {
-  const occ = rooms.filter(r => r.occupied);
-  if (!occ.length) { showToast('No occupied rooms to reset.', 'error'); return; }
-  openConfirm(`Reset ALL ${occ.length} bills to UNPAID? (Use this at the start of a new month)`, () => {
-    rooms.forEach(r => { if (r.occupied) r.tenant.billStatus = 'unpaid'; });
-    save(); renderAll();
-    showToast(`🔄 All ${occ.length} bills reset to unpaid.`, 'info');
-    SEC.logAction('BULK_RESET', `${occ.length} rooms reset to unpaid`);
-  });
-}
 
 // ──────────────── PERSIST ────────────────
 
@@ -387,19 +393,38 @@ function renderAll() {
 function renderStats() {
   const occupied = rooms.filter(r => r.occupied).length;
   const vacant   = TOTAL_ROOMS - occupied;
-  const paid     = rooms.filter(r => r.occupied && r.tenant.billStatus === 'paid').length;
-  const unpaid   = rooms.filter(r => r.occupied && r.tenant.billStatus === 'unpaid').length;
+
+  let totalCollected = 0;
+  let totalPending = 0;
+
+  rooms.forEach(r => {
+    if (r.occupied && r.tenant && r.tenant.rentHistory) {
+      r.tenant.rentHistory.forEach(bill => {
+        if (bill.status === 'paid') totalCollected += Number(bill.amount) || 0;
+        if (bill.status === 'pending') totalPending += Number(bill.amount) || 0;
+      });
+    }
+  });
 
   document.getElementById('occupiedCount').textContent = occupied;
   document.getElementById('vacantCount').textContent   = vacant;
-  document.getElementById('paidCount').textContent     = paid;
-  document.getElementById('unpaidCount').textContent   = unpaid;
+
+  const fmt = (num) => Number(num).toLocaleString('en-IN');
+  const elCollected = document.getElementById('totalCollected');
+  if (elCollected) elCollected.textContent = fmt(totalCollected);
+
+  const elPending = document.getElementById('totalPending');
+  if (elPending) elPending.textContent = fmt(totalPending);
 }
 
 function roomMatchesFilter(room, idx) {
   if (currentFilter === 'occupied' && !room.occupied) return false;
   if (currentFilter === 'vacant'   && room.occupied)  return false;
-  if (currentFilter === 'unpaid'   && !(room.occupied && room.tenant.billStatus === 'unpaid')) return false;
+  if (currentFilter === 'unpaid') {
+     if (!room.occupied || !room.tenant.rentHistory) return false;
+     const hasPending = room.tenant.rentHistory.some(b => b.status === 'pending');
+     if (!hasPending) return false;
+  }
 
   if (searchQuery) {
     const q      = searchQuery.toLowerCase();
@@ -581,12 +606,46 @@ function buildCard(room, i) {
       : `<div class="vacant-placeholder">Click to add a tenant</div>`
     }
 
-    ${room.occupied ? `
+    ${room.occupied ? (() => {
+      const pendingBills = t.rentHistory ? t.rentHistory.filter(b => b.status === 'pending') : [];
+      const pendingTotal = pendingBills.reduce((sum, b) => sum + Number(b.amount), 0);
+      
+      let billingSection = '';
+      if (pendingBills.length > 0) {
+        const monthNames = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+        const formattedMonths = pendingBills.map(b => {
+          const parts = b.month.split('-');
+          if (parts.length === 2) {
+             const mIdx = parseInt(parts[1], 10) - 1;
+             return `${monthNames[mIdx]} ${parts[0]}`;
+          }
+          return b.month;
+        }).join(', ');
+        
+        const waMsg = encodeURIComponent(`Hi ${t.name},\nThis is a gentle reminder that your rent of ₹${pendingTotal.toLocaleString('en-IN')} for the month(s) of ${formattedMonths} is pending. Please pay at your earliest convenience.`);
+        const waLink = `https://wa.me/91${t.phone}?text=${waMsg}`;
+        billingSection = `
+          <div class="pending-alert">
+             <span class="pending-badge">⚠️ ₹${pendingTotal.toLocaleString('en-IN')} Due</span>
+             ${t.phone ? `<a href="${waLink}" target="_blank" class="wa-btn" title="Send WhatsApp Reminder">💬 Remind</a>` : ''}
+          </div>
+        `;
+      } else {
+        billingSection = `
+          <div class="paid-alert">
+             <span class="paid-badge">✅ All Dues Clear</span>
+          </div>
+        `;
+      }
+
+      return `
     <div class="card-meta">
       ${t.phone ? `<div class="meta-row"><span class="meta-icon">📞</span><span class="meta-val">${escHtml(t.phone)}</span></div>` : ''}
       ${t.occupation ? `<div class="meta-row"><span class="meta-icon">💼</span><span class="meta-val">${escHtml(t.occupation)}</span></div>` : ''}
       ${t.moveIn ? `<div class="meta-row"><span class="meta-icon">📅</span><span class="meta-val">Since ${formatDate(t.moveIn)}</span></div>` : ''}
     </div>
+
+    ${billingSection}
 
     ${t.moveIn ? (() => {
       const dur = getTenancyDuration(t.moveIn);
@@ -600,17 +659,17 @@ function buildCard(room, i) {
         <div class="dur-track"><div class="dur-fill ${dur.fillClass}" style="width:${dur.pct}%"></div></div>
         <div class="dur-sub">${dur.days} day${dur.days !== 1 ? 's' : ''} total</div>
       </div>`;
-    })() : ''}` : ''}
+    })() : ''}`;
+    })() : ''}
 
     <div class="card-footer">
       ${room.occupied
-        ? `<button class="bill-pill ${t.billStatus}" data-action="toggleBill" data-room="${i}" title="Click to toggle payment status">
-             ${t.billStatus === 'paid' ? '✅ Paid' : '❌ Unpaid'}
-           </button>
-           <div style="display:flex;align-items:center;gap:.4rem;">
-             ${t.rent ? `<span class="rent-chip">₹${Number(t.rent).toLocaleString()}/mo</span>` : ''}
-             <button class="qr-icon-btn" data-action="showQR" data-room="${i}" title="QR code for this room">📱</button>
-             <button class="edit-btn" data-action="edit" data-room="${i}">✏️ Edit</button>
+        ? `<div style="display:flex;align-items:center;justify-content:space-between;width:100%;">
+             ${t.rent ? `<span class="rent-chip">Base Rent: ₹${Number(t.rent).toLocaleString()}/mo</span>` : ''}
+             <div style="display:flex;align-items:center;gap:.4rem;">
+               <button class="qr-icon-btn" data-action="showQR" data-room="${i}" title="QR code for this room">📱</button>
+               <button class="edit-btn" data-action="edit" data-room="${i}">✏️ Manage</button>
+             </div>
            </div>`
         : `<div style="display:flex;align-items:center;justify-content:space-between;width:100%;">
              <button class="qr-icon-btn" data-action="showQR" data-room="${i}" title="QR code">📱</button>
@@ -643,31 +702,67 @@ function openModal(roomIdx) {
   document.getElementById('fEmergency').value  = t.emergency;
   document.getElementById('fEmail').value      = t.email;
   document.getElementById('fNotes').value      = t.notes;
-  setBillToggle(t.billStatus || 'unpaid');
+
+  const bs = document.getElementById('billingSection');
+  if (room.occupied) {
+    bs.style.display = 'flex';
+    renderBillingList();
+  } else {
+    bs.style.display = 'none';
+  }
 
   $overlay.classList.add('open');
   document.getElementById('fName').focus();
 }
 
+function renderBillingList() {
+  const room = rooms[activeRoom];
+  const list = document.getElementById('billingList');
+  if (!room.tenant.rentHistory || room.tenant.rentHistory.length === 0) {
+    list.innerHTML = '<div style="font-size:0.8rem;color:var(--text-3);padding:0.5rem 0;">No bills generated yet.</div>';
+    return;
+  }
+  
+  const sorted = [...room.tenant.rentHistory].sort((a,b) => b.month.localeCompare(a.month));
+  list.innerHTML = sorted.map(bill => `
+    <div class="bill-item ${bill.status}">
+      <div>
+         <strong>${bill.month}</strong> - ₹${Number(bill.amount).toLocaleString('en-IN')}
+      </div>
+      <div class="bill-item-actions">
+        ${bill.status === 'pending' 
+           ? `<button type="button" class="bill-action-btn" onclick="markBillPaid('${bill.id}')">Mark Paid</button>`
+           : `<button type="button" class="bill-action-btn" onclick="markBillPending('${bill.id}')">Undo</button>`
+        }
+        <button type="button" class="bill-action-btn" onclick="deleteBill('${bill.id}')">🗑️</button>
+      </div>
+    </div>
+  `).join('');
+}
+
+window.markBillPaid = (id) => {
+  const room = rooms[activeRoom];
+  const bill = room.tenant.rentHistory.find(b => b.id === id);
+  if (bill) bill.status = 'paid';
+  save(); renderAll(); renderBillingList();
+};
+
+window.markBillPending = (id) => {
+  const room = rooms[activeRoom];
+  const bill = room.tenant.rentHistory.find(b => b.id === id);
+  if (bill) bill.status = 'pending';
+  save(); renderAll(); renderBillingList();
+};
+
+window.deleteBill = (id) => {
+  const room = rooms[activeRoom];
+  room.tenant.rentHistory = room.tenant.rentHistory.filter(b => b.id !== id);
+  save(); renderAll(); renderBillingList();
+};
+
 function closeModal() {
   $overlay.classList.remove('open');
   activeRoom = null;
-}
-
-function setBillToggle(status) {
-  const paidBtn   = document.getElementById('billPaidBtn');
-  const unpaidBtn = document.getElementById('billUnpaidBtn');
-  if (status === 'paid') {
-    paidBtn.classList.add('active');
-    unpaidBtn.classList.remove('active');
-  } else {
-    unpaidBtn.classList.add('active');
-    paidBtn.classList.remove('active');
-  }
-}
-
-function getBillToggle() {
-  return document.getElementById('billPaidBtn').classList.contains('active') ? 'paid' : 'unpaid';
 }
 
 // ──────────────── SAVE ────────────────
@@ -700,26 +795,17 @@ function saveTenant(e) {
   // Clear previous errors
   ['errName','errPhone','errAadhar','errMoveIn','errRent','errEmail'].forEach(id => setErr(id, ''));
 
-  // Name
   setErr('errName', SEC.validateField('name', raw.name) || '');
-
-  // Phone
   setErr('errPhone', SEC.validateField('phone', raw.phone) || '');
-
-  // Aadhar (optional)
   if (raw.aadhar.trim()) setErr('errAadhar', SEC.validateField('aadhar', raw.aadhar) || '');
-
-  // Move-in date
+  
   if (!raw.moveIn) {
     setErr('errMoveIn', 'Move-in date is required.');
   } else if (new Date(raw.moveIn) > new Date()) {
     setErr('errMoveIn', 'Move-in date cannot be in the future.');
   }
 
-  // Rent
   setErr('errRent', SEC.validateField('rent', raw.rent) || '');
-
-  // Email (optional)
   if (raw.email.trim()) setErr('errEmail', SEC.validateField('email', raw.email) || '');
 
   if (!valid) {
@@ -727,8 +813,8 @@ function saveTenant(e) {
     return;
   }
 
-  // ── Sanitise all fields before saving ──
   const action = rooms[activeRoom].occupied ? 'EDIT_TENANT' : 'ADD_TENANT';
+  const existingHistory = rooms[activeRoom].occupied ? (rooms[activeRoom].tenant.rentHistory || []) : [];
 
   rooms[activeRoom] = {
     occupied: true,
@@ -742,7 +828,7 @@ function saveTenant(e) {
       emergency:  SEC.sanitise(raw.emergency, 15),
       email:      SEC.sanitise(raw.email, 120),
       notes:      SEC.sanitise(raw.notes, 500),
-      billStatus: getBillToggle(),
+      rentHistory: existingHistory,
     }
   };
 
@@ -768,22 +854,6 @@ function confirmClearRoom() {
       closeModal();
       showToast(`Room ${roomNum} is now vacant.`, 'info');
     }
-  );
-}
-
-// ──────────────── BILL TOGGLE ────────────────
-
-function toggleBill(roomIdx) {
-  if (!rooms[roomIdx].occupied) return;
-  const cur = rooms[roomIdx].tenant.billStatus;
-  rooms[roomIdx].tenant.billStatus = cur === 'paid' ? 'unpaid' : 'paid';
-  save();
-  const status = rooms[roomIdx].tenant.billStatus;
-  SEC.logAction('BILL_TOGGLE', `Room ${roomIdx + 1} marked ${status}`);
-  renderAll();
-  showToast(
-    `Room ${roomIdx + 1} bill marked as ${status}.`,
-    status === 'paid' ? 'success' : 'error'
   );
 }
 
@@ -815,18 +885,18 @@ function showToast(msg, type = 'info') {
 
 function bindEvents() {
 
-  // \u2500\u2500 Share sync link button \u2500\u2500
+  // ── Share sync link button ──
   const $shareBtn = document.getElementById('shareBtn');
   if ($shareBtn) {
     $shareBtn.addEventListener('click', async () => {
       const url = CLOUDSYNC.getShareUrl();
       if (!url) {
-        showToast('\u26a0 Sync not ready yet. Please wait a moment.', 'error');
+        showToast('⚠️ Sync not ready yet. Please wait a moment.', 'error');
         return;
       }
       try {
         await navigator.clipboard.writeText(url);
-        showToast('\ud83d\udd17 Share link copied! Paste it in any browser to sync.', 'success');
+        showToast('🔗 Share link copied! Paste it in any browser to sync.', 'success');
       } catch {
         // Fallback: show the URL
         prompt('Copy this sync link:', url);
@@ -842,10 +912,7 @@ function bindEvents() {
 
     const action = e.target.closest('[data-action]')?.dataset.action;
 
-    if (action === 'toggleBill') {
-      e.stopPropagation();
-      toggleBill(roomIdx);
-    } else if (action === 'showQR') {
+    if (action === 'showQR') {
       e.stopPropagation();
       openQRModal(roomIdx);
     } else if (action === 'edit' || !action) {
@@ -863,9 +930,25 @@ function bindEvents() {
   // Clear room
   document.getElementById('clearTenantBtn').addEventListener('click', confirmClearRoom);
 
-  // Bill toggle buttons
-  document.getElementById('billPaidBtn').addEventListener('click', () => setBillToggle('paid'));
-  document.getElementById('billUnpaidBtn').addEventListener('click', () => setBillToggle('unpaid'));
+  // Add individual bill
+  const $genBtn = document.getElementById('generateBillBtn');
+  if ($genBtn) {
+    $genBtn.addEventListener('click', () => {
+      const room = rooms[activeRoom];
+      if (!room.occupied) return;
+      const yyyyMm = new Date().toISOString().substring(0, 7);
+      const amount = room.tenant.rent ? Number(room.tenant.rent) : 0;
+      if (!room.tenant.rentHistory) room.tenant.rentHistory = [];
+      room.tenant.rentHistory.push({
+        id: Date.now().toString(),
+        month: yyyyMm,
+        amount,
+        status: 'pending'
+      });
+      save(); renderAll(); renderBillingList();
+      showToast('📄 Bill added.', 'success');
+    });
+  }
 
   // Confirm dialog
   document.getElementById('confirmYes').addEventListener('click', () => {
@@ -907,6 +990,31 @@ function bindEvents() {
   const $themeBtn = document.getElementById('themeToggleBtn');
   if ($themeBtn) $themeBtn.addEventListener('click', toggleTheme);
 
+  // Bulk generate bills
+  const $genAllBtn = document.getElementById('generateAllBillsBtn');
+  if ($genAllBtn) {
+    $genAllBtn.addEventListener('click', () => {
+      openConfirm("Generate a new bill for the current month for all occupied rooms?", () => {
+        let count = 0;
+        const yyyyMm = new Date().toISOString().substring(0, 7);
+        rooms.forEach((r, i) => {
+          if (r.occupied) {
+            if (!r.tenant.rentHistory) r.tenant.rentHistory = [];
+            r.tenant.rentHistory.push({
+              id: Date.now().toString() + '_' + i,
+              month: yyyyMm,
+              amount: r.tenant.rent ? Number(r.tenant.rent) : 0,
+              status: 'pending'
+            });
+            count++;
+          }
+        });
+        save(); renderAll();
+        showToast(`✅ Generated ${count} new bills.`, 'success');
+      });
+    });
+  }
+
   // PWA install banner
   const $installYes = document.getElementById('installYesBtn');
   const $installNo  = document.getElementById('installNoBtn');
@@ -944,12 +1052,6 @@ function bindEvents() {
       }
     });
   }
-
-  // Bulk actions
-  const $paidBtn  = document.getElementById('markAllPaidBtn');
-  const $resetBtn = document.getElementById('resetAllBillsBtn');
-  if ($paidBtn)  $paidBtn.addEventListener('click', markAllPaid);
-  if ($resetBtn) $resetBtn.addEventListener('click', resetAllBills);
 
   // Keyboard: Escape closes modals
   document.addEventListener('keydown', e => {

@@ -476,19 +476,26 @@ body {
   border-top: 1px solid var(--border);
 }
 
-.bill-pill {
-  display: flex; align-items: center; gap: 0.3rem;
-  font-size: 0.7rem; font-weight: 700;
-  padding: 0.26rem 0.7rem;
-  border-radius: 999px; cursor: pointer;
-  border: 1.5px solid transparent;
-  transition: var(--transition);
-  user-select: none;
+/* ──────────── WA REMINDERS & RENT ALERTS ──────────── */
+.pending-alert {
+  display: flex; align-items: center; justify-content: space-between;
+  background: var(--red-l); border: 1.5px solid rgba(224,82,82,.2);
+  border-radius: var(--radius-sm); padding: 0.5rem 0.75rem; margin-top: 0.5rem;
 }
-.bill-pill.paid   { background: var(--green-l); color: var(--green); border-color: rgba(45,189,138,.25); }
-.bill-pill.paid:hover { background: #d5f5ec; }
-.bill-pill.unpaid { background: var(--red-l);   color: var(--red);   border-color: rgba(224,82,82,.2); }
-.bill-pill.unpaid:hover { background: #fde5e5; }
+.pending-badge { color: var(--red); font-weight: 700; font-size: 0.8rem; }
+.wa-btn {
+  background: #25D366; color: #fff; border: none; border-radius: 999px;
+  padding: 0.25rem 0.65rem; font-size: 0.75rem; font-weight: 700; text-decoration: none;
+  display: inline-flex; align-items: center; box-shadow: 0 2px 6px rgba(37,211,102,.25);
+  transition: transform 0.2s;
+}
+.wa-btn:hover { transform: translateY(-1px); }
+.paid-alert {
+  display: flex; align-items: center;
+  background: var(--green-l); border: 1.5px solid rgba(48,191,123,.2);
+  border-radius: var(--radius-sm); padding: 0.5rem 0.75rem; margin-top: 0.5rem;
+}
+.paid-badge { color: var(--green); font-weight: 700; font-size: 0.8rem; }
 
 .edit-btn {
   background: var(--surface2);
@@ -643,29 +650,40 @@ body {
 .form-group input::placeholder,
 .form-group textarea::placeholder { color: var(--text-3); }
 
-/* Bill toggle */
-.bill-toggle-row {
-  display: flex; align-items: center; justify-content: space-between;
+/* Billing Section */
+.billing-section {
   background: var(--surface2); border: 1.5px solid var(--border);
   border-radius: var(--radius-sm); padding: 0.7rem 1rem;
-  flex-wrap: wrap; gap: 0.65rem;
+  display: flex; flex-direction: column; gap: 0.5rem;
+  margin-top: 0.5rem;
 }
-.bill-label { font-size: 0.83rem; font-weight: 600; color: var(--text-2); }
-.toggle-group { display: flex; gap: 0.45rem; }
-
-.toggle-opt {
-  background: var(--white);
-  border: 1.5px solid var(--border);
-  border-radius: var(--radius-xs);
-  color: var(--text-2);
-  padding: 0.42rem 0.95rem;
-  font-size: 0.8rem; font-weight: 600; font-family: inherit;
-  cursor: pointer; transition: var(--transition);
+.billing-header {
+  display: flex; justify-content: space-between; align-items: center;
 }
-.toggle-opt:hover { border-color: var(--border-h); color: var(--text); }
-
-#billPaidBtn.active   { background: var(--green-l); color: var(--green); border-color: rgba(45,189,138,.35); }
-#billUnpaidBtn.active { background: var(--red-l);   color: var(--red);   border-color: rgba(224,82,82,.3); }
+.bill-label { font-size: 0.83rem; font-weight: 700; color: var(--text-2); }
+.btn-sm {
+  background: var(--accent); color: var(--white);
+  border: none; border-radius: 4px; padding: 0.2rem 0.5rem;
+  font-size: 0.7rem; font-weight: 600; cursor: pointer; transition: background 0.2s;
+}
+.btn-sm:hover { background: var(--accent-d); }
+.billing-list {
+  display: flex; flex-direction: column; gap: 0.4rem;
+  max-height: 150px; overflow-y: auto;
+}
+.bill-item {
+  display: flex; align-items: center; justify-content: space-between;
+  background: var(--white); border: 1.5px solid var(--border);
+  border-radius: 4px; padding: 0.5rem; font-size: 0.8rem;
+}
+.bill-item.paid { background: var(--green-l); border-color: rgba(45,189,138,.35); color: var(--green); }
+.bill-item.pending { background: var(--red-l); border-color: rgba(224,82,82,.3); color: var(--red); }
+.bill-item-actions { display: flex; gap: 0.3rem; }
+.bill-action-btn {
+  background: transparent; border: 1px solid currentColor; border-radius: 4px;
+  padding: 0.1rem 0.3rem; font-size: 0.7rem; cursor: pointer; color: inherit; font-weight:600;
+}
+.bill-action-btn:hover { background: currentColor; color: var(--white); }
 
 /* Actions */
 .form-actions {
